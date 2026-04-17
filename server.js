@@ -11,10 +11,9 @@ app.use(express.json());
 
 // ========== CONFIGURATION ==========
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN || 'YOUR_BOT_TOKEN';
-// Comma-separated chat IDs in env, or hardcoded array
 const TELEGRAM_CHAT_IDS = process.env.TELEGRAM_CHAT_IDS
     ? process.env.TELEGRAM_CHAT_IDS.split(',').map(id => id.trim())
-    : ['123456789']; // fallback – REPLACE with your actual IDs
+    : ['123456789']; // fallback
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = path.join(__dirname, 'alerts.json');
@@ -59,6 +58,16 @@ app.post('/api/alerts', (req, res) => {
     res.json({ success: true });
 });
 
+// Helper: convert 24h "HH:MM" to 12h format with AM/PM
+function format12hFrom24h(time24h) {
+    if (!time24h) return '';
+    const [h, m] = time24h.split(':').map(Number);
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    let h12 = h % 12;
+    if (h12 === 0) h12 = 12;
+    return `${h12}:${m.toString().padStart(2, '0')} ${ampm}`;
+}
+
 // Telegram sender
 async function sendTelegramMessage(text) {
     const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`;
@@ -101,7 +110,7 @@ cron.schedule('* * * * *', () => {
     const weekday = getCurrentETWeekday();
     console.log(`Checking at ${nowET} ET, weekday ${weekday}`);
 
-    // Session alerts (5 min before open)
+    // ----- Session alerts (unchanged) -----
     for (const sess of marketSessions) {
         const [openH, openM] = sess.open.split(':').map(Number);
         let alertH = openH, alertM = openM - 5;
@@ -116,24 +125,28 @@ cron.schedule('* * * * *', () => {
             const key = `${sess.name}-${nowET}`;
             if (shouldSend && !lastSessionAlert[key]) {
                 lastSessionAlert[key] = true;
-                sendTelegramMessage(`🔔 <b>${sess.name} opens in 5 minutes</b> at ${sess.open} ET`);
+                sendTelegramMessage(`🔔 <b>${sess.name} opens in 5 minutes</b> at ${format12hFrom24h(sess.open)} ET`);
                 setTimeout(() => delete lastSessionAlert[key], 60000);
             }
         }
     }
 
-    // Custom alerts (5 min before stored time)
-    for (const alert of customAlerts) {
-        if (!alert.enabled || !alert.time) continue;
-        const [alertH, alertM] = alert.time.split(':').map(Number);
-        let trigH = alertH, trigM = alertM - 5;
-        if (trigM < 0) { trigM += 60; trigH -= 1; if (trigH < 0) trigH = 23; }
-        if (nowH === trigH && nowM === trigM) {
-            const key = `custom-${alert.id}-${nowET}`;
-            if (!lastCustomAlert[key]) {
-                lastCustomAlert[key] = true;
-                sendTelegramMessage(`⏰ <b>Custom Alert:</b> ${alert.label} in 5 minutes (${alert.time} ET)`);
-                setTimeout(() => delete lastCustomAlert[key], 60000);
+    // ----- Custom alerts (weekdays only, repeating daily) -----
+    // Only send on Monday (1) through Friday (5)
+    if (weekday >= 1 && weekday <= 5) {
+        for (const alert of customAlerts) {
+            if (!alert.enabled || !alert.time) continue;
+            const [alertH, alertM] = alert.time.split(':').map(Number);
+            let trigH = alertH, trigM = alertM - 5;
+            if (trigM < 0) { trigM += 60; trigH -= 1; if (trigH < 0) trigH = 23; }
+            if (nowH === trigH && nowM === trigM) {
+                const key = `custom-${alert.id}-${nowET}`;
+                if (!lastCustomAlert[key]) {
+                    lastCustomAlert[key] = true;
+                    const time12h = format12hFrom24h(alert.time);
+                    sendTelegramMessage(`⏰ <b>${alert.label}</b> in 5 minutes (${time12h} ET)`);
+                    setTimeout(() => delete lastCustomAlert[key], 60000);
+                }
             }
         }
     }
