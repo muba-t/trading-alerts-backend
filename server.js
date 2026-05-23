@@ -19,12 +19,12 @@ const PORT = process.env.PORT || 3000;
 const DATA_FILE = path.join(__dirname, 'alerts.json');
 const NEWS_FILE = path.join(__dirname, 'news_cache.json');
 
-// Market sessions (24h ET)
+// Market sessions with close times (24h ET)
 const marketSessions = [
-    { name: 'ASIA', open: '19:00' },
-    { name: 'FRANKFURT', open: '02:00' },
-    { name: 'LONDON', open: '03:00' },
-    { name: 'NEW YORK', open: '09:30' }
+    { name: 'ASIA', open: '19:00', close: '03:00' },
+    { name: 'FRANKFURT', open: '02:00', close: '10:00' },
+    { name: 'LONDON', open: '03:00', close: '11:30' },
+    { name: 'NEW YORK', open: '09:30', close: '16:00' }
 ];
 
 // Default custom alerts
@@ -32,41 +32,29 @@ const defaultAlerts = Array.from({ length: 10 }, (_, i) => ({
     id: i, time: '', enabled: false, label: `Alert ${i+1}`
 }));
 
-// ========== GET MONDAY OF A SPECIFIC WEEK ==========
+// ========== MONDAY CALCULATION ==========
 function getMondayOfWeek(weekOffset = 0) {
     const now = new Date();
-    const currentDay = now.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
-    
-    // Find the most recent Monday (or today if Monday)
+    const currentDay = now.getDay();
     let daysFromMonday;
     if (currentDay === 0) {
-        // Sunday: most recent Monday was 6 days ago
         daysFromMonday = 6;
     } else {
-        // Monday=1 → 0, Tuesday=2 → 1, ..., Saturday=6 → 5
         daysFromMonday = currentDay - 1;
     }
-    
     const monday = new Date(now);
     monday.setDate(now.getDate() - daysFromMonday + (weekOffset * 7));
     monday.setHours(0, 0, 0, 0);
-    
     return monday;
 }
 
-// ========== SMART ECONOMIC CALENDAR ==========
+// ========== ECONOMIC CALENDAR ==========
 function generateSmartEconomicCalendar(weekOffset = 0) {
     const monday = getMondayOfWeek(weekOffset);
-    const friday = new Date(monday);
-    friday.setDate(monday.getDate() + 4);
-    friday.setHours(23, 59, 59, 999);
-    
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const targetMonth = monthNames[monday.getMonth()];
-    const mondayDate = monday.getDate();
-    const weekNum = Math.ceil(mondayDate / 7);
+    const weekNum = Math.ceil(monday.getDate() / 7);
     
-    console.log(`📅 Generating calendar for: ${targetMonth} ${mondayDate}–${mondayDate + 4} (Week ${weekNum} of ${targetMonth})`);
+    console.log(`📅 Calendar: ${monthNames[monday.getMonth()]} ${monday.getDate()}–${monday.getDate() + 4} (Week ${weekNum})`);
     
     const eventTemplates = [];
     
@@ -113,9 +101,8 @@ function generateSmartEconomicCalendar(weekOffset = 0) {
     const events = eventTemplates.map(template => {
         const eventDate = new Date(monday);
         eventDate.setDate(monday.getDate() + template.day);
-        const [hours, minutes] = template.time.split(':').map(Number);
-        eventDate.setHours(hours, minutes, 0, 0);
-        
+        const [h, m] = template.time.split(':').map(Number);
+        eventDate.setHours(h, m, 0, 0);
         return {
             name: template.name,
             date: eventDate.toISOString(),
@@ -127,12 +114,10 @@ function generateSmartEconomicCalendar(weekOffset = 0) {
     });
     
     events.sort((a, b) => new Date(a.date) - new Date(b.date));
-    console.log(`✅ Generated ${events.length} events for ${targetMonth} ${mondayDate}–${mondayDate + 4}`);
-    
     return events;
 }
 
-// ========== EARNINGS FETCH ==========
+// ========== EARNINGS ==========
 const majorCompanies = ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'NVDA', 'TSLA', 'JPM', 'BAC', 'WMT'];
 
 async function fetchEarningsCalendar(weekOffset = 0) {
@@ -162,9 +147,7 @@ async function fetchEarningsCalendar(weekOffset = 0) {
                     ticker: e.ticker
                 }));
         }
-    } catch (err) {
-        console.error('Failed to fetch earnings:', err);
-    }
+    } catch (err) {}
     return [];
 }
 
@@ -175,13 +158,7 @@ function isWeekend() {
 }
 
 // ========== NEWS CACHE ==========
-let newsCache = {
-    economic: [],
-    earnings: [],
-    all: [],
-    lastUpdated: null,
-    weekOffset: 0
-};
+let newsCache = { economic: [], earnings: [], all: [], lastUpdated: null, weekOffset: 0 };
 
 async function updateNewsCache() {
     const now = Date.now();
@@ -190,39 +167,27 @@ async function updateNewsCache() {
     
     const needsUpdate = !newsCache.lastUpdated || 
                         (now - newsCache.lastUpdated) > 3600000 ||
-                        newsCache.weekOffset !== targetWeekOffset ||
-                        (!newsCache.economic.length && !newsCache.earnings.length);
+                        newsCache.weekOffset !== targetWeekOffset;
     
     if (needsUpdate) {
-        const weekLabel = targetWeekOffset === 1 ? 'NEXT WEEK' : 'CURRENT WEEK';
-        console.log(`\n🔄 Updating news cache for: ${weekLabel}`);
-        
-        const economicEvents = generateSmartEconomicCalendar(targetWeekOffset);
-        const earningsEvents = await fetchEarningsCalendar(targetWeekOffset);
-        
-        newsCache.economic = economicEvents;
-        newsCache.earnings = earningsEvents;
-        newsCache.all = [...economicEvents, ...earningsEvents]
+        newsCache.economic = generateSmartEconomicCalendar(targetWeekOffset);
+        newsCache.earnings = await fetchEarningsCalendar(targetWeekOffset);
+        newsCache.all = [...newsCache.economic, ...newsCache.earnings]
             .sort((a, b) => new Date(a.date) - new Date(b.date));
         newsCache.lastUpdated = now;
         newsCache.weekOffset = targetWeekOffset;
-        
         fs.writeFileSync(NEWS_FILE, JSON.stringify(newsCache, null, 2));
-        console.log(`📊 Cache: ${economicEvents.length} economic + ${earningsEvents.length} earnings\n`);
     }
 }
 
 function loadNewsCache() {
     try {
         if (fs.existsSync(NEWS_FILE)) {
-            const data = fs.readFileSync(NEWS_FILE, 'utf8');
-            const cached = JSON.parse(data);
+            const cached = JSON.parse(fs.readFileSync(NEWS_FILE, 'utf8'));
             if (cached.lastUpdated && (Date.now() - cached.lastUpdated) < 86400000) {
-                const weekend = isWeekend();
-                const targetOffset = weekend ? 1 : 0;
+                const targetOffset = isWeekend() ? 1 : 0;
                 if (cached.weekOffset === targetOffset) {
                     newsCache = cached;
-                    console.log('📂 Loaded valid cached news');
                     return;
                 }
             }
@@ -245,7 +210,7 @@ function saveAlerts(alerts) {
 }
 let customAlerts = loadAlerts();
 
-// ========== API ENDPOINTS ==========
+// ========== API ==========
 app.get('/api/alerts', (req, res) => res.json(customAlerts));
 
 app.post('/api/alerts', (req, res) => {
@@ -253,6 +218,7 @@ app.post('/api/alerts', (req, res) => {
     if (!Array.isArray(newAlerts)) return res.status(400).json({ error: 'Expected array' });
     customAlerts = newAlerts;
     saveAlerts(customAlerts);
+    console.log('💾 Custom alerts saved:', customAlerts.filter(a => a.enabled).length, 'enabled');
     res.json({ success: true });
 });
 
@@ -263,9 +229,7 @@ app.get('/api/calendar', (req, res) => {
     const all = [...economic, ...earnings].sort((a, b) => new Date(a.date) - new Date(b.date));
     
     res.json({
-        economic,
-        earnings,
-        all,
+        economic, earnings, all,
         lastUpdated: newsCache.lastUpdated,
         weekLabel: newsCache.weekOffset === 1 ? 'Next Week (Preview)' : 'Current Week'
     });
@@ -290,10 +254,7 @@ async function sendTelegramMessage(text) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' })
             });
-            console.log(`Alert sent to ${chatId}`);
-        } catch (err) {
-            console.error(`Failed to send to ${chatId}:`, err);
-        }
+        } catch (err) {}
     }
 }
 
@@ -322,7 +283,7 @@ cron.schedule('* * * * *', () => {
     const [nowH, nowM] = nowET.split(':').map(Number);
     const weekday = getCurrentETWeekday();
 
-    // Session alerts
+    // ----- Session open alerts (5 min before) -----
     for (const sess of marketSessions) {
         const [openH, openM] = sess.open.split(':').map(Number);
         let alertH = openH, alertM = openM - 5;
@@ -334,16 +295,36 @@ cron.schedule('* * * * *', () => {
             } else {
                 if (weekday >= 1 && weekday <= 5) shouldSend = true;
             }
-            const key = `${sess.name}-${nowET}`;
+            const key = `open-${sess.name}-${nowET}`;
             if (shouldSend && !lastSessionAlert[key]) {
                 lastSessionAlert[key] = true;
-                sendTelegramMessage(`🔔 <b>${sess.name} opens in 5 minutes</b> at ${format12hFrom24h(sess.open)} ET`);
+                sendTelegramMessage(`🔔 <b>${sess.name} OPENS in 5 minutes</b> at ${format12hFrom24h(sess.open)} ET`);
+                setTimeout(() => delete lastSessionAlert[key], 60000);
+            }
+        }
+        
+        // ----- Session close alerts (5 min before) -----
+        const [closeH, closeM] = sess.close.split(':').map(Number);
+        let closeAlertH = closeH, closeAlertM = closeM - 5;
+        if (closeAlertM < 0) { closeAlertM += 60; closeAlertH -= 1; if (closeAlertH < 0) closeAlertH = 23; }
+        if (nowH === closeAlertH && nowM === closeAlertM) {
+            let shouldSend = false;
+            if (sess.name === 'ASIA') {
+                // Asia closes Monday 3am ET (opens Sunday), Mon-Thu nights
+                if (weekday >= 1 && weekday <= 5) shouldSend = true;
+            } else {
+                if (weekday >= 1 && weekday <= 5) shouldSend = true;
+            }
+            const key = `close-${sess.name}-${nowET}`;
+            if (shouldSend && !lastSessionAlert[key]) {
+                lastSessionAlert[key] = true;
+                sendTelegramMessage(`🔕 <b>${sess.name} CLOSES in 5 minutes</b> at ${format12hFrom24h(sess.close)} ET`);
                 setTimeout(() => delete lastSessionAlert[key], 60000);
             }
         }
     }
 
-    // Custom alerts (weekdays only)
+    // ----- Custom alerts (weekdays) -----
     if (weekday >= 1 && weekday <= 5) {
         for (const alert of customAlerts) {
             if (!alert.enabled || !alert.time) continue;
@@ -361,7 +342,7 @@ cron.schedule('* * * * *', () => {
         }
     }
 
-    // News alerts (current week only)
+    // ----- News alerts (current week only) -----
     if (newsCache.weekOffset === 0) {
         for (const event of newsCache.all) {
             const eventDate = new Date(event.date);
@@ -370,10 +351,8 @@ cron.schedule('* * * * *', () => {
                 hour: '2-digit', minute: '2-digit', hour12: false
             });
             const [eventH, eventM] = eventET.split(':').map(Number);
-            
             let alertH = eventH, alertM = eventM - 5;
             if (alertM < 0) { alertM += 60; alertH -= 1; if (alertH < 0) alertH = 23; }
-            
             if (nowH === alertH && nowM === alertM) {
                 const key = `news-${event.name}-${nowET}`;
                 if (!lastNewsAlert[key]) {
@@ -390,18 +369,9 @@ cron.schedule('* * * * *', () => {
 });
 
 cron.schedule('0 * * * *', () => updateNewsCache());
-cron.schedule('0 0 * * *', () => updateNewsCache());
 
 // ========== STARTUP ==========
-console.log(`\n🚀 Starting backend...`);
-console.log(`📅 Today: ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}`);
-console.log(`📅 ET Weekday: ${getCurrentETWeekday()}, Weekend: ${isWeekend()}`);
-
-const testMonday = getMondayOfWeek(isWeekend() ? 1 : 0);
-console.log(`📅 Target Monday: ${testMonday.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`);
-console.log(`📅 Target Friday: ${new Date(testMonday.getTime() + 4 * 86400000).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}\n`);
-
 loadNewsCache();
 updateNewsCache();
 
-app.listen(PORT, () => console.log(`✅ Backend running on port ${PORT}\n`));
+app.listen(PORT, () => console.log(`✅ Backend on port ${PORT}`));
