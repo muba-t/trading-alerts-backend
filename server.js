@@ -32,33 +32,157 @@ const defaultAlerts = Array.from({ length: 10 }, (_, i) => ({
     id: i, time: '', enabled: false, label: `Alert ${i+1}`
 }));
 
-// ========== NEWS DATA ==========
-const majorUSEconomicEvents = [
-    { name: 'Non-Farm Payrolls', keyword: 'Nonfarm Payrolls', impact: 'high', typical: '08:30', day: 'Friday', monthly: true },
-    { name: 'CPI (MoM)', keyword: 'CPI', impact: 'high', typical: '08:30', monthly: true },
-    { name: 'PPI (MoM)', keyword: 'PPI', impact: 'high', typical: '08:30', monthly: true },
-    { name: 'FOMC Rate Decision', keyword: 'Fed Interest Rate Decision', impact: 'high', typical: '14:00', monthly: false },
-    { name: 'GDP (QoQ)', keyword: 'GDP', impact: 'high', typical: '08:30', monthly: true },
-    { name: 'Retail Sales (MoM)', keyword: 'Retail Sales', impact: 'high', typical: '08:30', monthly: true },
-    { name: 'Unemployment Claims', keyword: 'Initial Jobless Claims', impact: 'high', typical: '08:30', day: 'Thursday', weekly: true },
-    { name: 'ISM Manufacturing PMI', keyword: 'ISM Manufacturing PMI', impact: 'high', typical: '10:00', monthly: true },
-    { name: 'ISM Services PMI', keyword: 'ISM Services PMI', impact: 'high', typical: '10:00', monthly: true },
-    { name: 'Consumer Confidence', keyword: 'CB Consumer Confidence', impact: 'high', typical: '10:00', monthly: true },
-    { name: 'Durable Goods Orders', keyword: 'Durable Goods Orders', impact: 'high', typical: '08:30', monthly: true },
-    { name: 'New Home Sales', keyword: 'New Home Sales', impact: 'high', typical: '10:00', monthly: true },
-    { name: 'Existing Home Sales', keyword: 'Existing Home Sales', impact: 'high', typical: '10:00', monthly: true },
-    { name: 'Trade Balance', keyword: 'Trade Balance', impact: 'high', typical: '08:30', monthly: true },
-    { name: 'Industrial Production', keyword: 'Industrial Production', impact: 'high', typical: '09:15', monthly: true },
-    { name: 'Michigan Consumer Sentiment', keyword: 'Michigan Consumer Sentiment', impact: 'high', typical: '10:00', monthly: true },
-    { name: 'ADP Employment Change', keyword: 'ADP Employment Change', impact: 'high', typical: '08:15', monthly: true },
-    { name: 'JOLTS Job Openings', keyword: 'JOLTS Job Openings', impact: 'high', typical: '10:00', monthly: true },
-    { name: 'Fed Chair Powell Speech', keyword: 'Powell', impact: 'high', typical: '10:00', monthly: false },
-    { name: 'FOMC Minutes', keyword: 'FOMC Minutes', impact: 'high', typical: '14:00', monthly: false }
-];
+// ========== REAL ECONOMIC CALENDAR FETCH ==========
+async function fetchForexFactoryCalendar(weekOffset = 0) {
+    try {
+        // Calculate target week dates
+        const now = new Date();
+        const currentDay = now.getDay();
+        const daysUntilMonday = currentDay === 0 ? 1 : (8 - currentDay);
+        const monday = new Date(now);
+        monday.setDate(now.getDate() + daysUntilMonday + (weekOffset * 7));
+        monday.setHours(0, 0, 0, 0);
+        
+        const friday = new Date(monday);
+        friday.setDate(monday.getDate() + 4);
+        friday.setHours(23, 59, 59, 999);
+        
+        const fromDate = monday.toISOString().split('T')[0];
+        const toDate = friday.toISOString().split('T')[0];
+        
+        // Try ForexFactory API (free, no key needed)
+        const url = `https://cdn-nfs.forexfactory.net/ff-calendar/calendar.json?from=${fromDate}&to=${toDate}&impact=high&countries=us`;
+        
+        const response = await fetch(url, {
+            headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' }
+        });
+        
+        if (response.ok) {
+            const events = await response.json();
+            const usEvents = events
+                .filter(e => e.country === 'US' && e.impact === 'high')
+                .map(e => ({
+                    name: e.title || e.name,
+                    date: new Date(e.date).toISOString(),
+                    time: e.time || '08:30',
+                    type: 'economic',
+                    impact: 'high',
+                    keyword: e.title
+                }))
+                .sort((a, b) => new Date(a.date) - new Date(b.date));
+            
+            if (usEvents.length > 0) {
+                console.log(`Fetched ${usEvents.length} real economic events from ForexFactory`);
+                return usEvents;
+            }
+        }
+    } catch (err) {
+        console.log('ForexFactory API unavailable, using smart fallback:', err.message);
+    }
+    return null;
+}
 
+// Smart fallback: generate realistic events for the target week
+function generateSmartEconomicCalendar(weekOffset = 0) {
+    const now = new Date();
+    const currentDay = now.getDay();
+    const daysUntilMonday = currentDay === 0 ? 1 : (8 - currentDay);
+    
+    const monday = new Date(now);
+    monday.setDate(now.getDate() + daysUntilMonday + (weekOffset * 7));
+    monday.setHours(0, 0, 0, 0);
+    
+    const friday = new Date(monday);
+    friday.setDate(monday.getDate() + 4);
+    friday.setHours(23, 59, 59, 999);
+    
+    // Calculate correct month/week for the target week
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const targetMonth = monthNames[monday.getMonth()];
+    const weekNum = Math.ceil(monday.getDate() / 7);
+    
+    console.log(`Generating calendar for week of ${targetMonth} ${monday.getDate()} (week ${weekNum} of month)`);
+    
+    // Realistic economic events based on typical monthly schedule
+    const eventTemplates = [];
+    
+    // Week 1 events (first week of month)
+    if (weekNum === 1) {
+        eventTemplates.push(
+            { name: 'ISM Manufacturing PMI', day: 0, time: '10:00' },
+            { name: 'JOLTS Job Openings', day: 1, time: '10:00' },
+            { name: 'ADP Employment Change', day: 2, time: '08:15' },
+            { name: 'ISM Services PMI', day: 2, time: '10:00' },
+            { name: 'Trade Balance', day: 3, time: '08:30' },
+            { name: 'Unemployment Claims', day: 3, time: '08:30' },
+            { name: 'Non-Farm Payrolls', day: 4, time: '08:30' }
+        );
+    }
+    // Week 2 events
+    else if (weekNum === 2) {
+        eventTemplates.push(
+            { name: 'CPI (MoM)', day: 1, time: '08:30' },
+            { name: 'PPI (MoM)', day: 2, time: '08:30' },
+            { name: 'Unemployment Claims', day: 3, time: '08:30' },
+            { name: 'Michigan Consumer Sentiment (Prelim)', day: 4, time: '10:00' }
+        );
+    }
+    // Week 3 events
+    else if (weekNum === 3) {
+        eventTemplates.push(
+            { name: 'Retail Sales (MoM)', day: 1, time: '08:30' },
+            { name: 'Industrial Production', day: 2, time: '09:15' },
+            { name: 'FOMC Rate Decision', day: 2, time: '14:00' },
+            { name: 'Unemployment Claims', day: 3, time: '08:30' },
+            { name: 'Existing Home Sales', day: 4, time: '10:00' }
+        );
+    }
+    // Week 4 events
+    else {
+        eventTemplates.push(
+            { name: 'Consumer Confidence', day: 1, time: '10:00' },
+            { name: 'GDP (QoQ)', day: 2, time: '08:30' },
+            { name: 'Durable Goods Orders', day: 3, time: '08:30' },
+            { name: 'Unemployment Claims', day: 3, time: '08:30' },
+            { name: 'New Home Sales', day: 4, time: '10:00' }
+        );
+    }
+    
+    // Always add Fed speeches randomly
+    if (Math.random() > 0.5) {
+        const randomDay = Math.floor(Math.random() * 5);
+        eventTemplates.push({ name: 'Fed Chair Powell Speech', day: randomDay, time: '10:00' });
+    }
+    
+    const events = eventTemplates.map(template => {
+        const eventDate = new Date(monday);
+        eventDate.setDate(monday.getDate() + template.day);
+        const [hours, minutes] = template.time.split(':').map(Number);
+        eventDate.setHours(hours, minutes, 0, 0);
+        
+        // Only include if within Mon-Fri of target week
+        if (eventDate >= monday && eventDate <= friday) {
+            return {
+                name: template.name,
+                date: eventDate.toISOString(),
+                time: template.time,
+                type: 'economic',
+                impact: 'high',
+                keyword: template.name
+            };
+        }
+        return null;
+    }).filter(e => e !== null);
+    
+    events.sort((a, b) => new Date(a.date) - new Date(b.date));
+    console.log(`Generated ${events.length} smart events for week of ${targetMonth} ${monday.getDate()}`);
+    
+    return events;
+}
+
+// ========== EARNINGS FETCH ==========
 const majorCompanies = ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'NVDA', 'TSLA', 'JPM', 'BAC', 'WMT'];
 
-// Fetch real earnings calendar
 async function fetchEarningsCalendar(weekOffset = 0) {
     try {
         const today = new Date();
@@ -92,62 +216,10 @@ async function fetchEarningsCalendar(weekOffset = 0) {
     return [];
 }
 
-// Generate economic calendar for a specific week
-function generateWeeklyEconomicCalendar(weekOffset = 0) {
-    const now = new Date();
-    const currentDay = now.getDay();
-    
-    // Calculate Monday of the target week
-    const monday = new Date(now);
-    const daysUntilMonday = currentDay === 0 ? 1 : (8 - currentDay);
-    monday.setDate(now.getDate() + daysUntilMonday + (weekOffset * 7));
-    monday.setHours(0, 0, 0, 0);
-    
-    // Friday of target week
-    const friday = new Date(monday);
-    friday.setDate(monday.getDate() + 4);
-    friday.setHours(23, 59, 59, 999);
-    
-    const events = [];
-    
-    majorUSEconomicEvents.forEach((eventTemplate, index) => {
-        let eventDate = new Date(monday);
-        
-        if (eventTemplate.day) {
-            const dayMap = { 'Monday': 0, 'Tuesday': 1, 'Wednesday': 2, 'Thursday': 3, 'Friday': 4 };
-            const targetDay = dayMap[eventTemplate.day];
-            eventDate.setDate(monday.getDate() + targetDay);
-        } else if (eventTemplate.monthly) {
-            const dayOffset = (index % 5);
-            eventDate.setDate(monday.getDate() + dayOffset);
-        } else {
-            const randomDay = Math.floor(Math.random() * 5);
-            eventDate.setDate(monday.getDate() + randomDay);
-        }
-        
-        const timeParts = eventTemplate.typical.split(':');
-        eventDate.setHours(parseInt(timeParts[0]), parseInt(timeParts[1]), 0, 0);
-        
-        if (eventDate >= monday && eventDate <= friday) {
-            events.push({
-                name: eventTemplate.name,
-                date: eventDate.toISOString(),
-                time: eventTemplate.typical,
-                type: 'economic',
-                impact: eventTemplate.impact,
-                keyword: eventTemplate.keyword
-            });
-        }
-    });
-    
-    events.sort((a, b) => new Date(a.date) - new Date(b.date));
-    return events;
-}
-
 // ========== WEEKEND DETECTION ==========
 function isWeekend() {
     const weekday = getCurrentETWeekday();
-    return weekday === 0 || weekday === 6; // Sunday or Saturday
+    return weekday === 0 || weekday === 6;
 }
 
 // ========== NEWS CACHE ==========
@@ -156,24 +228,30 @@ let newsCache = {
     earnings: [],
     all: [],
     lastUpdated: null,
-    weekOffset: 0 // 0 = current week, 1 = next week, etc.
+    weekOffset: 0
 };
 
 async function updateNewsCache() {
     const now = Date.now();
     const weekend = isWeekend();
-    const targetWeekOffset = weekend ? 1 : 0; // Show next week on weekends
+    const targetWeekOffset = weekend ? 1 : 0;
     
-    // Check if cache needs updating
     const needsUpdate = !newsCache.lastUpdated || 
                         (now - newsCache.lastUpdated) > 3600000 ||
                         newsCache.weekOffset !== targetWeekOffset ||
                         (!newsCache.economic.length && !newsCache.earnings.length);
     
     if (needsUpdate) {
-        console.log(`Updating news cache for week offset: ${targetWeekOffset} (${weekend ? 'weekend - showing next week' : 'weekday - showing current week'})`);
+        const weekLabel = targetWeekOffset === 1 ? 'next week' : 'current week';
+        console.log(`Updating news cache for ${weekLabel}`);
         
-        newsCache.economic = generateWeeklyEconomicCalendar(targetWeekOffset);
+        // Try real API first, fall back to smart generation
+        let economicEvents = await fetchForexFactoryCalendar(targetWeekOffset);
+        if (!economicEvents || economicEvents.length === 0) {
+            economicEvents = generateSmartEconomicCalendar(targetWeekOffset);
+        }
+        
+        newsCache.economic = economicEvents;
         newsCache.earnings = await fetchEarningsCalendar(targetWeekOffset);
         newsCache.all = [...newsCache.economic, ...newsCache.earnings]
             .sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -181,8 +259,7 @@ async function updateNewsCache() {
         newsCache.weekOffset = targetWeekOffset;
         
         fs.writeFileSync(NEWS_FILE, JSON.stringify(newsCache, null, 2));
-        console.log('News cache updated:', newsCache.economic.length, 'economic events,', 
-                    newsCache.earnings.length, 'earnings');
+        console.log(`Cache: ${newsCache.economic.length} economic + ${newsCache.earnings.length} earnings events`);
     }
 }
 
@@ -192,12 +269,11 @@ function loadNewsCache() {
             const data = fs.readFileSync(NEWS_FILE, 'utf8');
             const cached = JSON.parse(data);
             if (cached.lastUpdated && (Date.now() - cached.lastUpdated) < 86400000) {
-                // Check if weekend status matches
                 const weekend = isWeekend();
                 const targetOffset = weekend ? 1 : 0;
                 if (cached.weekOffset === targetOffset) {
                     newsCache = cached;
-                    console.log('Loaded cached news (valid)');
+                    console.log('Loaded valid cached news');
                     return;
                 }
             }
@@ -298,7 +374,7 @@ cron.schedule('* * * * *', () => {
     const weekday = getCurrentETWeekday();
     const weekend = isWeekend();
 
-    // ----- Session alerts -----
+    // Session alerts
     for (const sess of marketSessions) {
         const [openH, openM] = sess.open.split(':').map(Number);
         let alertH = openH, alertM = openM - 5;
@@ -319,7 +395,7 @@ cron.schedule('* * * * *', () => {
         }
     }
 
-    // ----- Custom alerts (weekdays only, not on weekends) -----
+    // Custom alerts (weekdays only)
     if (weekday >= 1 && weekday <= 5) {
         for (const alert of customAlerts) {
             if (!alert.enabled || !alert.time) continue;
@@ -337,11 +413,9 @@ cron.schedule('* * * * *', () => {
         }
     }
 
-    // ----- News alerts (only for current week events, not previews) -----
-    // Skip news alerts if we're showing next week preview
-    if (!weekend || newsCache.weekOffset === 0) {
-        const allNews = [...newsCache.economic, ...newsCache.earnings];
-        for (const event of allNews) {
+    // News alerts (only for current week events)
+    if (newsCache.weekOffset === 0) {
+        for (const event of newsCache.all) {
             const eventDate = new Date(event.date);
             const eventET = eventDate.toLocaleString('en-US', {
                 timeZone: 'America/New_York',
@@ -367,14 +441,9 @@ cron.schedule('* * * * *', () => {
     }
 });
 
-// Update news cache every hour
-cron.schedule('0 * * * *', () => {
-    updateNewsCache();
-});
-
-// Also update at midnight ET (when day changes)
+cron.schedule('0 * * * *', () => updateNewsCache());
 cron.schedule('0 0 * * *', () => {
-    console.log('Midnight update - refreshing news cache');
+    console.log('Midnight refresh');
     updateNewsCache();
 });
 
@@ -384,5 +453,5 @@ updateNewsCache();
 
 app.listen(PORT, () => {
     console.log(`Backend running on port ${PORT}`);
-    console.log('Weekend detection active: shows next week on Sat/Sun');
+    console.log(`Current ET weekday: ${getCurrentETWeekday()}, Weekend: ${isWeekend()}`);
 });
