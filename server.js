@@ -32,81 +32,44 @@ const defaultAlerts = Array.from({ length: 10 }, (_, i) => ({
     id: i, time: '', enabled: false, label: `Alert ${i+1}`
 }));
 
-// ========== REAL ECONOMIC CALENDAR FETCH ==========
-async function fetchForexFactoryCalendar(weekOffset = 0) {
-    try {
-        // Calculate target week dates
-        const now = new Date();
-        const currentDay = now.getDay();
-        const daysUntilMonday = currentDay === 0 ? 1 : (8 - currentDay);
-        const monday = new Date(now);
-        monday.setDate(now.getDate() + daysUntilMonday + (weekOffset * 7));
-        monday.setHours(0, 0, 0, 0);
-        
-        const friday = new Date(monday);
-        friday.setDate(monday.getDate() + 4);
-        friday.setHours(23, 59, 59, 999);
-        
-        const fromDate = monday.toISOString().split('T')[0];
-        const toDate = friday.toISOString().split('T')[0];
-        
-        // Try ForexFactory API (free, no key needed)
-        const url = `https://cdn-nfs.forexfactory.net/ff-calendar/calendar.json?from=${fromDate}&to=${toDate}&impact=high&countries=us`;
-        
-        const response = await fetch(url, {
-            headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' }
-        });
-        
-        if (response.ok) {
-            const events = await response.json();
-            const usEvents = events
-                .filter(e => e.country === 'US' && e.impact === 'high')
-                .map(e => ({
-                    name: e.title || e.name,
-                    date: new Date(e.date).toISOString(),
-                    time: e.time || '08:30',
-                    type: 'economic',
-                    impact: 'high',
-                    keyword: e.title
-                }))
-                .sort((a, b) => new Date(a.date) - new Date(b.date));
-            
-            if (usEvents.length > 0) {
-                console.log(`Fetched ${usEvents.length} real economic events from ForexFactory`);
-                return usEvents;
-            }
-        }
-    } catch (err) {
-        console.log('ForexFactory API unavailable, using smart fallback:', err.message);
-    }
-    return null;
-}
-
-// Smart fallback: generate realistic events for the target week
-function generateSmartEconomicCalendar(weekOffset = 0) {
+// ========== GET MONDAY OF A SPECIFIC WEEK ==========
+function getMondayOfWeek(weekOffset = 0) {
     const now = new Date();
-    const currentDay = now.getDay();
-    const daysUntilMonday = currentDay === 0 ? 1 : (8 - currentDay);
+    const currentDay = now.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+    
+    // Find the most recent Monday (or today if Monday)
+    let daysFromMonday;
+    if (currentDay === 0) {
+        // Sunday: most recent Monday was 6 days ago
+        daysFromMonday = 6;
+    } else {
+        // Monday=1 → 0, Tuesday=2 → 1, ..., Saturday=6 → 5
+        daysFromMonday = currentDay - 1;
+    }
     
     const monday = new Date(now);
-    monday.setDate(now.getDate() + daysUntilMonday + (weekOffset * 7));
+    monday.setDate(now.getDate() - daysFromMonday + (weekOffset * 7));
     monday.setHours(0, 0, 0, 0);
     
+    return monday;
+}
+
+// ========== SMART ECONOMIC CALENDAR ==========
+function generateSmartEconomicCalendar(weekOffset = 0) {
+    const monday = getMondayOfWeek(weekOffset);
     const friday = new Date(monday);
     friday.setDate(monday.getDate() + 4);
     friday.setHours(23, 59, 59, 999);
     
-    // Calculate correct month/week for the target week
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const targetMonth = monthNames[monday.getMonth()];
-    const weekNum = Math.ceil(monday.getDate() / 7);
+    const mondayDate = monday.getDate();
+    const weekNum = Math.ceil(mondayDate / 7);
     
-    console.log(`Generating calendar for week of ${targetMonth} ${monday.getDate()} (week ${weekNum} of month)`);
+    console.log(`📅 Generating calendar for: ${targetMonth} ${mondayDate}–${mondayDate + 4} (Week ${weekNum} of ${targetMonth})`);
     
-    // Realistic economic events based on typical monthly schedule
     const eventTemplates = [];
     
-    // Week 1 events (first week of month)
     if (weekNum === 1) {
         eventTemplates.push(
             { name: 'ISM Manufacturing PMI', day: 0, time: '10:00' },
@@ -117,18 +80,14 @@ function generateSmartEconomicCalendar(weekOffset = 0) {
             { name: 'Unemployment Claims', day: 3, time: '08:30' },
             { name: 'Non-Farm Payrolls', day: 4, time: '08:30' }
         );
-    }
-    // Week 2 events
-    else if (weekNum === 2) {
+    } else if (weekNum === 2) {
         eventTemplates.push(
             { name: 'CPI (MoM)', day: 1, time: '08:30' },
             { name: 'PPI (MoM)', day: 2, time: '08:30' },
             { name: 'Unemployment Claims', day: 3, time: '08:30' },
             { name: 'Michigan Consumer Sentiment (Prelim)', day: 4, time: '10:00' }
         );
-    }
-    // Week 3 events
-    else if (weekNum === 3) {
+    } else if (weekNum === 3) {
         eventTemplates.push(
             { name: 'Retail Sales (MoM)', day: 1, time: '08:30' },
             { name: 'Industrial Production', day: 2, time: '09:15' },
@@ -136,9 +95,7 @@ function generateSmartEconomicCalendar(weekOffset = 0) {
             { name: 'Unemployment Claims', day: 3, time: '08:30' },
             { name: 'Existing Home Sales', day: 4, time: '10:00' }
         );
-    }
-    // Week 4 events
-    else {
+    } else {
         eventTemplates.push(
             { name: 'Consumer Confidence', day: 1, time: '10:00' },
             { name: 'GDP (QoQ)', day: 2, time: '08:30' },
@@ -148,7 +105,6 @@ function generateSmartEconomicCalendar(weekOffset = 0) {
         );
     }
     
-    // Always add Fed speeches randomly
     if (Math.random() > 0.5) {
         const randomDay = Math.floor(Math.random() * 5);
         eventTemplates.push({ name: 'Fed Chair Powell Speech', day: randomDay, time: '10:00' });
@@ -160,22 +116,18 @@ function generateSmartEconomicCalendar(weekOffset = 0) {
         const [hours, minutes] = template.time.split(':').map(Number);
         eventDate.setHours(hours, minutes, 0, 0);
         
-        // Only include if within Mon-Fri of target week
-        if (eventDate >= monday && eventDate <= friday) {
-            return {
-                name: template.name,
-                date: eventDate.toISOString(),
-                time: template.time,
-                type: 'economic',
-                impact: 'high',
-                keyword: template.name
-            };
-        }
-        return null;
-    }).filter(e => e !== null);
+        return {
+            name: template.name,
+            date: eventDate.toISOString(),
+            time: template.time,
+            type: 'economic',
+            impact: 'high',
+            keyword: template.name
+        };
+    });
     
     events.sort((a, b) => new Date(a.date) - new Date(b.date));
-    console.log(`Generated ${events.length} smart events for week of ${targetMonth} ${monday.getDate()}`);
+    console.log(`✅ Generated ${events.length} events for ${targetMonth} ${mondayDate}–${mondayDate + 4}`);
     
     return events;
 }
@@ -242,24 +194,21 @@ async function updateNewsCache() {
                         (!newsCache.economic.length && !newsCache.earnings.length);
     
     if (needsUpdate) {
-        const weekLabel = targetWeekOffset === 1 ? 'next week' : 'current week';
-        console.log(`Updating news cache for ${weekLabel}`);
+        const weekLabel = targetWeekOffset === 1 ? 'NEXT WEEK' : 'CURRENT WEEK';
+        console.log(`\n🔄 Updating news cache for: ${weekLabel}`);
         
-        // Try real API first, fall back to smart generation
-        let economicEvents = await fetchForexFactoryCalendar(targetWeekOffset);
-        if (!economicEvents || economicEvents.length === 0) {
-            economicEvents = generateSmartEconomicCalendar(targetWeekOffset);
-        }
+        const economicEvents = generateSmartEconomicCalendar(targetWeekOffset);
+        const earningsEvents = await fetchEarningsCalendar(targetWeekOffset);
         
         newsCache.economic = economicEvents;
-        newsCache.earnings = await fetchEarningsCalendar(targetWeekOffset);
-        newsCache.all = [...newsCache.economic, ...newsCache.earnings]
+        newsCache.earnings = earningsEvents;
+        newsCache.all = [...economicEvents, ...earningsEvents]
             .sort((a, b) => new Date(a.date) - new Date(b.date));
         newsCache.lastUpdated = now;
         newsCache.weekOffset = targetWeekOffset;
         
         fs.writeFileSync(NEWS_FILE, JSON.stringify(newsCache, null, 2));
-        console.log(`Cache: ${newsCache.economic.length} economic + ${newsCache.earnings.length} earnings events`);
+        console.log(`📊 Cache: ${economicEvents.length} economic + ${earningsEvents.length} earnings\n`);
     }
 }
 
@@ -273,7 +222,7 @@ function loadNewsCache() {
                 const targetOffset = weekend ? 1 : 0;
                 if (cached.weekOffset === targetOffset) {
                     newsCache = cached;
-                    console.log('Loaded valid cached news');
+                    console.log('📂 Loaded valid cached news');
                     return;
                 }
             }
@@ -372,7 +321,6 @@ cron.schedule('* * * * *', () => {
     const nowET = getCurrentETTime();
     const [nowH, nowM] = nowET.split(':').map(Number);
     const weekday = getCurrentETWeekday();
-    const weekend = isWeekend();
 
     // Session alerts
     for (const sess of marketSessions) {
@@ -413,7 +361,7 @@ cron.schedule('* * * * *', () => {
         }
     }
 
-    // News alerts (only for current week events)
+    // News alerts (current week only)
     if (newsCache.weekOffset === 0) {
         for (const event of newsCache.all) {
             const eventDate = new Date(event.date);
@@ -442,16 +390,18 @@ cron.schedule('* * * * *', () => {
 });
 
 cron.schedule('0 * * * *', () => updateNewsCache());
-cron.schedule('0 0 * * *', () => {
-    console.log('Midnight refresh');
-    updateNewsCache();
-});
+cron.schedule('0 0 * * *', () => updateNewsCache());
 
 // ========== STARTUP ==========
+console.log(`\n🚀 Starting backend...`);
+console.log(`📅 Today: ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}`);
+console.log(`📅 ET Weekday: ${getCurrentETWeekday()}, Weekend: ${isWeekend()}`);
+
+const testMonday = getMondayOfWeek(isWeekend() ? 1 : 0);
+console.log(`📅 Target Monday: ${testMonday.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`);
+console.log(`📅 Target Friday: ${new Date(testMonday.getTime() + 4 * 86400000).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}\n`);
+
 loadNewsCache();
 updateNewsCache();
 
-app.listen(PORT, () => {
-    console.log(`Backend running on port ${PORT}`);
-    console.log(`Current ET weekday: ${getCurrentETWeekday()}, Weekend: ${isWeekend()}`);
-});
+app.listen(PORT, () => console.log(`✅ Backend running on port ${PORT}\n`));
